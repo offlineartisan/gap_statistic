@@ -3,10 +3,38 @@ import os
 import pytest
 
 import numpy as np
+import pandas as pd
 from sklearn.datasets import make_blobs
 from sklearn.cluster import KMeans, MeanShift
 
 from gap_statistic import OptimalK
+from gap_statistic.optimalK import GapCalcResult
+
+
+def test_gap_df_uses_engine_order_for_differences(monkeypatch):
+    optimal = OptimalK(parallel_backend=None)
+    results = [
+        GapCalcResult(7.0, 3, 1.0, 0.0, 0.25, 8.0, 3.0),
+        GapCalcResult(7.0, 1, 2.0, 0.0, 0.5, -4.0, 4.0),
+        GapCalcResult(2.0, 2, 3.0, 0.0, 1.5, 10.0, 5.0),
+    ]
+    monkeypatch.setattr(optimal, "_process_non_parallel", lambda *args: iter(results))
+
+    # The first maximum after sorting is k=1. The last result returned was k=2.
+    assert optimal(np.ones((5, 2)), cluster_array=[3, 1, 2]) == 1
+    expected = pd.DataFrame(
+        {
+            "n_clusters": [1.0, 2.0, 3.0],
+            "gap_value": [7.0, 2.0, 7.0],
+            "ref_dispersion_std": [2.0, 3.0, 1.0],
+            "sk": [0.5, 1.5, 0.25],
+            "gap*": [-4.0, 10.0, 8.0],
+            "sk*": [4.0, 5.0, 3.0],
+            "diff": [6.5, np.nan, 0.5],
+            "diff*": [-9.0, np.nan, 16.0],
+        }
+    )
+    pd.testing.assert_frame_equal(optimal.gap_df, expected)
 
 
 def test_bad_init_config():
