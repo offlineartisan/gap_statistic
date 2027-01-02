@@ -54,7 +54,7 @@ class OptimalK:
         clusterer: Callable = None,
         clusterer_kwargs: dict = None,
         n_iter: int = 10,
-        random_state: int = None
+        random_state: int = None,
     ) -> None:
         """
         Construct OptimalK to use n_jobs (multiprocessing using joblib, multiprocessing, or single core.
@@ -120,9 +120,6 @@ class OptimalK:
         if not cluster_array.shape[0]:
             raise ValueError("The supplied cluster_array has no values.")
 
-        # Array of resulting gaps.
-        gap_df = pd.DataFrame({"n_clusters": [], "gap_value": []})
-
         # Define the compute engine; all methods take identical args and are generators.
         if self.parallel_backend == "joblib":
             engine = self._process_with_joblib
@@ -133,38 +130,25 @@ class OptimalK:
         else:
             engine = self._process_non_parallel
 
-        # Calculate the gaps for each cluster count.
-        for gap_calc_result in engine(X, n_refs, cluster_array):
-            # Assign this loop's gap statistic to gaps
-            gap_df = pd.concat(
-                [
-                    gap_df,
-                    pd.DataFrame(
-                        {
-                            "n_clusters": [gap_calc_result.n_clusters],
-                            "gap_value": [gap_calc_result.gap_value],
-                            "ref_dispersion_std": [gap_calc_result.ref_dispersion_std],
-                            "sdk": [gap_calc_result.sdk],
-                            "sk": [gap_calc_result.sk],
-                            "gap*": [gap_calc_result.gap_star],
-                            "sk*": [gap_calc_result.sk_star],
-                        }
-                    ),
-                ]
-            )
-            gap_df["gap_k+1"] = gap_df["gap_value"].shift(-1)
-            gap_df["gap*_k+1"] = gap_df["gap*"].shift(-1)
-            gap_df["sk+1"] = gap_df["sk"].shift(-1)
-            gap_df["sk*+1"] = gap_df["sk*"].shift(-1)
-            gap_df["diff"] = gap_df["gap_value"] - gap_df["gap_k+1"] + gap_df["sk+1"]
-            gap_df["diff*"] = gap_df["gap*"] - gap_df["gap*_k+1"] + gap_df["sk*+1"]
-
-        # drop auxilariy columns
-        gap_df.drop(
-            labels=["sdk", "gap_k+1", "gap*_k+1", "sk+1", "sk*+1"],
-            axis=1,
-            inplace=True,
-            errors="ignore",
+        # Compute differences in the order the engine returns results, before sorting.
+        gap_df = pd.DataFrame(
+            [
+                {
+                    "n_clusters": float(result.n_clusters),
+                    "gap_value": result.gap_value,
+                    "ref_dispersion_std": result.ref_dispersion_std,
+                    "sk": result.sk,
+                    "gap*": result.gap_star,
+                    "sk*": result.sk_star,
+                }
+                for result in engine(X, n_refs, cluster_array)
+            ]
+        )
+        gap_df["diff"] = (
+            gap_df["gap_value"] - gap_df["gap_value"].shift(-1) + gap_df["sk"].shift(-1)
+        )
+        gap_df["diff*"] = (
+            gap_df["gap*"] - gap_df["gap*"].shift(-1) + gap_df["sk*"].shift(-1)
         )
 
         self.gap_df = gap_df.sort_values(by="n_clusters", ascending=True).reset_index(
